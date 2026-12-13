@@ -1127,7 +1127,23 @@ def _collapse_duplicate_gene_symbols(out: pd.DataFrame, study_meta: dict[str, An
         ["gene_symbol", "pvalue", "_abs_lfc", "padj", "_source_row_order"],
         ascending=[True, True, False, True, True],
     )
-    collapsed = frame.drop_duplicates("gene_symbol", keep="first").drop(columns=["_abs_lfc", "_source_row_order"])
+    # Inspect only ties at the winning key. A tie further down the list
+    # cannot affect the selected direction. Missing adjusted p values tie.
+    keys = ["gene_symbol", "pvalue", "_abs_lfc", "padj"]
+    winners = frame.drop_duplicates("gene_symbol", keep="first")
+    tied = frame.loc[frame.duplicated(keys, keep=False), [*keys, "lfc"]]
+    if not tied.empty:
+        tied = tied.merge(winners[keys], on=keys, how="inner")
+        conflicts = tied.groupby("gene_symbol")["lfc"].nunique()
+        conflicts = conflicts.loc[conflicts.gt(1)]
+        if not conflicts.empty:
+            raise ValueError(
+                f"{study_meta.get('study_id', '')}: top duplicate rows have opposite signs "
+                f"and identical p, |log2FC| and adjusted p for {len(conflicts)} gene(s) "
+                f"({', '.join(map(str, conflicts.index[:5]))}). "
+                "Separate stacked contrasts or resolve the tied rows in the source table before ranking."
+            )
+    collapsed = winners.drop(columns=["_abs_lfc", "_source_row_order"])
     collapsed["n_source_rows_for_gene"] = collapsed["_n_source_rows_for_gene"].astype(int)
     collapsed = collapsed.drop(columns=["_n_source_rows_for_gene"])
     if "input_gene_label" in frame.columns:

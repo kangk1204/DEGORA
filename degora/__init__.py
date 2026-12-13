@@ -7,13 +7,16 @@ from pathlib import Path
 
 __all__ = [
     "GENE_SYMBOL_RESOLUTION_VERSION",
+    "EVIDENCE_POLICY_VERSION",
     "SCORE_VERSION",
     "__version__",
     "format_version_info",
     "runtime_version_info",
 ]
 
-__version__ = "0.4.39"
+__version__ = "0.5.0"
+# Eligibility and source attribution can change independently of the formula.
+EVIDENCE_POLICY_VERSION = "degora_evidence_v2_single_species_active_rows"
 SCORE_VERSION = "degora_score_v1_3_source_unit_mean"
 # Gene identity is versioned separately from the score formula. v1 was the
 # species-neutral Excel date-damage rescue plus accession-version stripping.

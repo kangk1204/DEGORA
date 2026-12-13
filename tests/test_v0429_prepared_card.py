@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,7 +21,7 @@ import pytest
 from degora.api import INDEX_HTML
 
 FIXTURE = Path(__file__).parent / "fixtures" / "prepared_bundle_two_studies.json"
-HAS_NODE = subprocess.run(["which", "node"], capture_output=True).returncode == 0
+HAS_NODE = shutil.which("node") is not None
 
 
 def _script() -> str:
@@ -490,3 +491,90 @@ def test_manual_id_ref_entry_is_rejected_at_review_before_run(tmp_path) -> None:
     assert "probe identifier DEGORA cannot map" in out["message"]
     assert out["invalid"] == "true"
     assert "Pick a gene-symbol column" in out["title"]
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="requires node")
+def test_v050_publication_badges_and_full_condition_names(tmp_path) -> None:
+    got = _render_in_node(tmp_path, r"""
+const yes = {canonical_id:"PMID:42", source_unit_id:"U", accession:"GSE1", files:[{inspection:{status:"ready_for_review"}}]};
+const no = {...yes, accession:"GSE2", files:[]};
+const labels = [[yes,no],[no,yes]].map(studies => {
+  const prepared = {studies,excluded_studies:[{canonical_id:"PMID:42",accession:"GSE3",source_unit_id:"U"}]};
+  const outcomes = preparedOutcomes({prepared});
+  return [outcomes["PMID:42"].label, outcomes.GSE1.ok, outcomes.GSE2.ok, outcomes.GSE3.ok, usableSourceUnits(prepared)];
+});
+console.log(JSON.stringify({labels,
+  contrast:suggestedContrastLabel("GSE225253_DESeq2_786-0_hypoxia_vs_786-0_normoxia_all.xlsx"),
+  multi:suggestedContrastLabel("A_vs_B_vs_C.tsv"),
+  dose:suggestedContrastLabel("drug_10_nM_vs_vehicle_24h.tsv")}));
+""")
+    assert got["labels"] == [["author DEG ready", True, False, False, 1]] * 2
+    assert got["contrast"] == "786-0 hypoxia vs 786-0 normoxia"
+    assert got["dose"] == "drug 10 nM vs vehicle 24h"
+    assert got["multi"] == ""
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="requires node")
+def test_v050_atlas_uses_db_species_applied_query_and_primary_components(tmp_path) -> None:
+    got = _render_in_node(tmp_path, r"""
+(async () => {
+  const gene={gene_symbol:"ISG15",quality_weighted_lfc:0.61837,weighted_lfc:-.4,quality_evidence_score:.446846,
+      quality_rank_score_component:.9904,rank_score_component:.97,evidence_score:.27,quality_weighted_consensus_direction:"up"};
+  let dbSpecies="mouse";
+  let exports=[], requests=[];
+  getJson=async url=>{
+    if(url==="/api/meta")return {meta:{database_species:dbSpecies,demo_search_species:"human"}};
+    if(url.endsWith("/ISG15"))return {gene,evidence:[{contributing_source_urls:"https://example.org/a;https://example.org/b",source_url:"https://example.org/not-contributing"}]};
+    requests.push(url); return {count:1,genes:[gene]};
+  };
+  downloadCsv=(file,headers,rows)=>exports.push([file,Object.fromEntries(headers.map((h,i)=>[h,rows[0][i]]))]);
+  await loadDiscoveryDefaults();
+  setSpecies(preferredDiscoverySpecies);
+  const ctx=currentAtlasContext();
+  page={query:new URLSearchParams("q=ISG15"),total:1,loaded:1};
+  $("query").value="MX1";
+  await exportGeneRanking();
+  await loadGene("ISG15");
+  exportCurrentEvidence();
+  const detail=$("detail").innerHTML, title=$("evidenceTitle").textContent;
+  setSpecies("human");
+  const other=currentAtlasContext();
+  dbSpecies="unknown";
+  await loadDiscoveryDefaults();
+  console.log(JSON.stringify({ctx,other,unknown:currentAtlasContext(),title,detail,exports,requests}));
+})();
+""")
+    assert got["ctx"]["species"] == "mouse" and got["ctx"]["kind"] == "base"
+    assert got["other"]["kind"] == "none"
+    assert got["unknown"]["species"] == "unknown"
+    assert "q=ISG15" in got["requests"][0] and "MX1" not in got["requests"][0]
+    assert got["exports"][0][0] == "degora_mouse_submitted_ranking.csv"
+    assert got["exports"][1][0] == "degora_mouse_ISG15_evidence.csv"
+    assert got["exports"][0][1]["quality_weighted_lfc"] == pytest.approx(.61837)
+    assert "ISG15" in got["title"]
+    assert "0.45" in got["detail"] and "0.99" in got["detail"] and "0.62" in got["detail"]
+    assert got["detail"].count('href="https://example.org/') == 2
+    assert "not-contributing" not in got["detail"]
+    assert "not-contributing" not in str(got["exports"][1])
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="requires node")
+def test_mobile_evidence_scroll_waits_for_the_current_gene(tmp_path) -> None:
+    got = _render_in_node(tmp_path, r"""
+(async () => {
+  let visits = [], finish;
+  window.matchMedia = () => ({matches:true});
+  $("evidenceTitle").scrollIntoView = () => {
+    document.documentElement.scrollTop = 135;
+    visits.push([$("evidenceTitle").textContent, $("detail").innerHTML.includes("ev-scroll")]);
+  };
+  const response = name => ({gene:{gene_symbol:name},evidence:[]});
+  getJson = url => url.endsWith("/OLD") ? new Promise(resolve => {finish=resolve;}) : Promise.resolve(response("NEW"));
+  const old = selectGene("OLD");
+  await selectGene("NEW");
+  finish(response("OLD"));
+  await old;
+  console.log(JSON.stringify({visits, offset:document.documentElement.scrollTop}));
+})();
+""")
+    assert got == {"visits": [["Evidence · NEW", True]], "offset": 0}

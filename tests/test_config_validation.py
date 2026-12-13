@@ -1548,13 +1548,8 @@ def test_a_source_path_that_is_not_a_regular_file_is_refused(tmp_path) -> None:
     assert "pipe, socket or device" in str(excinfo.value)
 
 
-def test_one_run_mixing_two_species_says_so(tmp_path) -> None:
-    """Scoring is not species-specific, and nothing used to announce that.
-
-    The Search workflow keeps Human and Mouse apart, but a hand-written config
-    naming one of each satisfies min_studies=2 between them and produces a pooled
-    ranking. The mixing was recorded on every evidence row and never surfaced.
-    """
+def test_one_run_mixing_two_species_is_rejected(tmp_path) -> None:
+    """An active source from another species cannot meet the replication threshold."""
 
     sources = []
     for offset, name in enumerate(("human", "mouse")):
@@ -1587,12 +1582,8 @@ def test_one_run_mixing_two_species_says_so(tmp_path) -> None:
         ]
     ).to_csv(catalog, index=False)
 
-    warnings = validate_catalog_inputs(catalog)["warnings"]
-
-    mixed = [text for text in warnings if "mixes" in text]
-    assert mixed, warnings
-    assert "'Homo sapiens'" in mixed[0] and "'Mus musculus'" in mixed[0]
-    assert "not species-specific" in mixed[0]
+    with pytest.raises(ValueError, match=r"Multiple species.*homo sapiens.*mus musculus"):
+        validate_catalog_inputs(catalog)
 
 
 def test_min_studies_one_does_not_warn_that_disjoint_units_cannot_score(tmp_path) -> None:

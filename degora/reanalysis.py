@@ -475,7 +475,13 @@ def derive_welch_deg(
         # sample's CPM denominator depend on how much low-count mass that particular
         # sample lost, which is a per-sample shift in log space rather than the common
         # scaling logCPM is defined as.
-        libraries = collapsed.sum(axis=0).replace(0.0, np.nan)
+        libraries = collapsed.sum(axis=0, min_count=1)
+        invalid = libraries.index[~np.isfinite(libraries) | libraries.le(0)]
+        if len(invalid):
+            raise ValueError(
+                "Each selected count library must have a positive finite total. "
+                f"Check or reselect these samples and confirm the group sizes: {', '.join(map(str, invalid))}"
+            )
         expressed = low_count_filter_mask(collapsed)
         filter_summary = low_count_filter_summary(collapsed, expressed)
         collapsed = collapsed.loc[expressed]

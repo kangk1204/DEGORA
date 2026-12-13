@@ -947,7 +947,8 @@ def test_effect_meta_layer_skips_numerically_unusable_inverse_variance_weights()
             "gene_symbol": ["WEAK", "WEAK"],
             "lfc": [0.1, -0.1],
             "signed_z": [1e-154, -1e-154],
-            "pvalue": [1.0, 1.0],
+            # Keep this numerical stress case active under the p=1 audit rule.
+            "pvalue": [np.nextafter(1.0, 0.0)] * 2,
             "padj": [1.0, 1.0],
             "normalized_rank": [0.5, 0.5],
             "n_ctrl": [3, 3],
@@ -1424,15 +1425,16 @@ def test_publish_staged_artifacts_cleans_pending_files_on_copy_failure(
     assert not list(tmp_path.glob(".*.backup"))
 
 
-def test_degora_score_caps_nonfinite_lfc_for_browsing_layer() -> None:
+def test_degora_score_excludes_infinite_effects_from_both_lanes() -> None:
     harmonized = _harmonized()
     harmonized.loc[harmonized["gene_symbol"].eq("VEGFA"), "lfc"] = np.inf
 
     scores, evidence, metadata = degora_score_table(harmonized, min_studies=2)
 
-    assert metadata["n_nonfinite_lfc_capped_for_score"] == 3
-    assert np.isfinite(scores.loc[scores["gene_symbol"].eq("VEGFA"), "weighted_lfc"].iloc[0])
-    assert evidence.loc[evidence["gene_symbol"].eq("VEGFA"), "lfc"].max() == 10.0
+    assert metadata["n_infinite_lfc_rows_excluded"] == 3
+    assert metadata["n_nonfinite_lfc_capped_for_score"] == 0
+    assert "VEGFA" not in set(scores.gene_symbol)
+    assert "VEGFA" not in set(evidence.gene_symbol)
 
 
 def test_quality_weighted_primary_score_downweights_low_quality_discordant_source() -> None:

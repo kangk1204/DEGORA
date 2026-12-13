@@ -16,6 +16,8 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from .identifiers import require_single_species, species_identity
+
 from .aggregate import (
     TIME_COURSE_RETENTION_WARNING_FRACTION,
     _source_unit_series,
@@ -1363,28 +1365,9 @@ def _reject_delimiter_in_identifiers(catalog: pd.DataFrame, include_mask: pd.Ser
     )
 
 
-def _mixed_species_warnings(catalog: pd.DataFrame) -> list[str]:
-    """Say when one run mixes species, because scoring will not notice.
-
-    The Search workflow keeps Human and Mouse in separate workspaces, but the
-    scoring path is not species-specific: a hand-written config naming one human
-    and one mouse source satisfies min_studies=2 and produces a pooled ranking.
-    The species is recorded on every evidence row, so the mixing is visible after
-    the fact - it was only never announced.
-    """
-
-    if "species" not in catalog.columns:
-        return []
-    labels = sorted({text for text in (_nonempty(value) for value in catalog["species"]) if text})
-    if len(labels) < 2:
-        return []
-    return [
-        "this run mixes "
-        + ", ".join(repr(label) for label in labels)
-        + " in one ranking. DEGORA scoring matches on gene symbol and is not species-specific, so "
-        "these sources are pooled and can satisfy the min_studies replication rule between them. "
-        "Run one species at a time unless cross-species pooling is what you intend."
-    ]
+def _check_catalog_species(catalog: pd.DataFrame) -> None:
+    if "species" in catalog.columns:
+        require_single_species(_nonempty(value) or "" for value in catalog["species"])
 
 
 def _microarray_warnings(catalog: pd.DataFrame) -> list[str]:
@@ -1518,13 +1501,7 @@ def infer_single_species(catalog: pd.DataFrame) -> str | None:
         label = _nonempty(value)
         if label is None:
             return None
-        identity = label.casefold()
-        if identity in {"human", "homo sapiens"}:
-            normalized.append("Homo sapiens")
-        elif identity in {"mouse", "mus musculus"}:
-            normalized.append("Mus musculus")
-        else:
-            normalized.append(label)
+        normalized.append(species_identity(label))
     identities = {label.casefold() for label in normalized}
     if len(identities) != 1:
         return None
@@ -2222,6 +2199,7 @@ def validate_catalog_inputs(
             problems=["Every row is excluded by include_in_analysis/include, or the catalog is empty."],
             fixes=["Set include_in_analysis/include to yes for at least one contrast row."],
         )
+    _check_catalog_species(catalog)
     _validate_generated_replicate_provenance(catalog, catalog_path)
     _report_all_missing_source_files(catalog, catalog_path)
     source_warnings: list[str] = _reject_duplicate_source_tables(catalog, catalog_path)
@@ -2319,7 +2297,6 @@ def validate_catalog_inputs(
     warnings = [
         *catalog.attrs.get("promoted_alias_warnings", []),
         *_microarray_warnings(catalog),
-        *_mixed_species_warnings(catalog),
         *identifier_overlap_warnings,
         *source_warnings,
     ]
@@ -2471,6 +2448,7 @@ def _run_slice_locked(catalog_path: Path, output_dir: Path, harmonized_dir: Path
             problems=["Every row is excluded by include_in_analysis/include, or the catalog is empty."],
             fixes=["Set include_in_analysis/include to yes for at least one contrast row."],
         )
+    _check_catalog_species(catalog)
     _validate_generated_replicate_provenance(catalog, catalog_path)
     _report_all_missing_source_files(catalog, catalog_path)
 
@@ -2479,7 +2457,6 @@ def _run_slice_locked(catalog_path: Path, output_dir: Path, harmonized_dir: Path
     input_warnings: list[str] = [
         *catalog.attrs.get("promoted_alias_warnings", []),
         *_microarray_warnings(catalog),
-        *_mixed_species_warnings(catalog),
         *_reject_duplicate_source_tables(catalog, catalog_path),
     ]
     filter_summaries: dict[str, dict[str, Any]] = {}

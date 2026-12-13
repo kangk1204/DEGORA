@@ -806,9 +806,14 @@ INDEX_HTML = """<!doctype html>
       font-weight: 700;
       letter-spacing: 0;
     }
+    .unit-filter { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+    .unit-filter input { min-width: 0; padding-inline: 4px; }
+    #pendingFilters { grid-column: 1 / -1; color: var(--ink); font-size: 13px; }
+    #evidenceTitle { overflow-wrap: anywhere; scroll-margin-top: 18px; }
+    #backToGenes { display: none; }
     .controls {
       display: grid;
-      grid-template-columns: minmax(150px, 1fr) 120px 120px 92px;
+      grid-template-columns: minmax(120px, 1fr) 136px 120px 92px;
       gap: 8px;
       width: 100%;
       padding: 12px 14px;
@@ -1266,6 +1271,7 @@ INDEX_HTML = """<!doctype html>
       /* `flex: 1 1 0` collapsed the stacked detail body to its minimum height
          once the panel stopped filling the viewport. Size it to its content. */
       .evidence-panel .detail-body { overflow: visible; flex: none; height: auto; }
+      #backToGenes { display: inline-block; }
       .controls { grid-template-columns: 1fr 1fr; }
       .kv { grid-template-columns: 1fr 1fr; }
       .discovery-view { grid-row: 2; padding: 14px 12px 30px; overflow: auto; }
@@ -1292,6 +1298,17 @@ INDEX_HTML = """<!doctype html>
       .search-hero h2 { font-size: 26px; }
       .search-hero p { font-size: 13px; }
       .controls { grid-template-columns: 1fr; }
+      .ev-scroll { max-height: none; overflow: visible; border: 0; }
+      .ev-scroll table { min-width: 0; width: 100%; }
+      .ev-scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .ev-scroll tbody, .ev-scroll table { display: block; }
+      .ev-scroll tr { display: block; margin: 10px 0; border: 1px solid var(--line); border-radius: 6px; }
+      .ev-scroll tbody tr td {
+        display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 6px;
+        padding: 7px 9px; white-space: normal; overflow-wrap: anywhere; text-align: left;
+      }
+      .ev-scroll td::before { content: attr(data-label); font-weight: 600; }
+      .ev-scroll td > span { min-width: 0; }
       .kv { grid-template-columns: 1fr; }
       .discovery-search { grid-template-columns: 1fr; }
       .discovery-search input { width: 100%; min-width: 0; }
@@ -1414,7 +1431,7 @@ INDEX_HTML = """<!doctype html>
       </div>
       <div class="controls">
         <input id="query" placeholder="Gene symbol" autocomplete="off" maxlength="128" aria-label="Gene symbol search" data-tip="Type part of a gene symbol to filter the list; leave blank to show all genes.">
-        <input id="minUnits" type="number" min="1" max="10000" step="1" value="1" aria-label="Min source units" data-tip="Show only genes supported by at least this many independent source units (one paper = one unit).">
+        <label class="unit-filter">Min units<input id="minUnits" type="number" min="1" max="10000" step="1" value="1" aria-label="Min source units" data-tip="Show only genes supported by at least this many independent source units (one paper = one unit)."></label>
         <select id="direction" aria-label="Direction" data-tip="Filter by consensus regulation direction: up, down, flat, or all.">
           <option value="">All directions</option>
           <option value="up">Up</option>
@@ -1422,6 +1439,7 @@ INDEX_HTML = """<!doctype html>
           <option value="flat">Flat</option>
         </select>
         <button id="load" data-tip="Apply the filters above and reload the gene list.">Search</button>
+        <span id="pendingFilters" role="status" hidden>Press Search to apply changes. CSV uses the displayed filters.</span>
       </div>
       <p class="gene-scroll-hint">Swipe the table sideways to see Top, Score, Units, Sign and LFC.</p>
       <div class="gene-table-shell">
@@ -1446,7 +1464,7 @@ INDEX_HTML = """<!doctype html>
                 <th class="num sortable" data-tip="DEGORA quality-weighted prioritization score: a relative index, not a probability." aria-sort="none"><button class="sort-head" type="button" data-sort="score">Score <span class="sort-indicator" aria-hidden="true"></span></button></th>
                 <th class="num sortable" data-tip="Number of independent source units supporting the gene (one paper = one unit)." aria-sort="none"><button class="sort-head" type="button" data-sort="units">Units <span class="sort-indicator" aria-hidden="true"></span></button></th>
                 <th class="num sortable" data-tip="Quality-weighted direction concordance: percent of supporting evidence agreeing on the consensus direction." aria-sort="none"><button class="sort-head" type="button" data-sort="sign">Sign <span class="sort-indicator" aria-hidden="true"></span></button></th>
-                <th class="num sortable" data-tip="Sample-size-weighted mean log2 fold-change across supporting source units." aria-sort="none"><button class="sort-head" type="button" data-sort="lfc">LFC <span class="sort-indicator" aria-hidden="true"></span></button></th>
+                <th class="num sortable" data-tip="Quality-weighted mean log2 fold-change. Older databases without this field show the sample-size-weighted mean." aria-sort="none"><button class="sort-head" type="button" data-sort="lfc">LFC <span class="sort-indicator" aria-hidden="true"></span></button></th>
               </tr>
             </thead>
             <tbody id="genes"></tbody>
@@ -1476,7 +1494,7 @@ INDEX_HTML = """<!doctype html>
     ></div>
     <section class="evidence-panel">
       <div class="section-head">
-        <div class="section-title-group"><h2>Evidence</h2><button class="export-action" id="exportEvidence" type="button" disabled>Download evidence CSV</button></div>
+        <div class="section-title-group"><h2 id="evidenceTitle" tabindex="-1">Evidence</h2><button class="export-action" id="backToGenes" type="button">Back to genes</button><button class="export-action" id="exportEvidence" type="button" disabled>Download evidence CSV</button></div>
       </div>
       <div class="detail-body" id="detail">
         <div class="empty">Select a gene.</div>
@@ -1604,6 +1622,7 @@ INDEX_HTML = """<!doctype html>
     const primaryRank = (gene) => firstPresent(gene.quality_weighted_degora_rank, gene.degora_rank);
     const primaryScore = (gene) => firstPresent(gene.quality_weighted_degora_score, gene.degora_score);
     const primaryTopPercent = (gene) => firstPresent(gene.quality_weighted_top_percent, gene.top_percent);
+    const primaryLfc = (gene) => firstPresent(gene.quality_weighted_lfc, gene.weighted_lfc);
     const primaryConcordance = (gene) => firstPresent(gene.quality_weighted_sign_concordance, gene.sign_concordance);
     const primaryDirection = (gene) => firstPresent(gene.quality_weighted_consensus_direction, gene.consensus_direction, "flat");
     const primaryDirectionConfidence = (gene) => firstPresent(gene.quality_weighted_direction_confidence_index, gene.direction_confidence_index);
@@ -1871,14 +1890,19 @@ INDEX_HTML = """<!doctype html>
     });
     const discoveryStates = { human: newSpeciesState(), mouse: newSpeciesState() };
     let activeSpecies = "human";
+    let databaseSpecies = "unknown";
     let preferredDiscoverySpecies = "human";
     let discoveryOpened = false;
     let activeRunId = "";
-    const speciesLabel = (key) => key === "mouse" ? "Mouse" : "Human";
+    const speciesLabel = (key) => ({
+      human: "Human", mouse: "Mouse", mixed: "Mixed species (legacy)", unknown: "Species unverified"
+    })[key] || "Species unverified";
     const activeDiscoveryState = () => discoveryStates[activeSpecies];
     const currentAtlasContext = () => {
       if (activeRunId) return { key: `${activeSpecies}:run:${activeRunId}`, kind: "run", species: activeSpecies, runId: activeRunId };
-      if (activeSpecies === "human") return { key: "human:base", kind: "base", species: "human", runId: "" };
+      // Unclassified databases stay accessible without labeling the data Human.
+      const baseWorkspace = preferredDiscoverySpecies;
+      if (activeSpecies === baseWorkspace) return { key: databaseSpecies + ":base", kind: "base", species: databaseSpecies, runId: "" };
       return { key: `${activeSpecies}:none`, kind: "none", species: activeSpecies, runId: "" };
     };
     const atlasApi = (suffix, context = currentAtlasContext()) => context.kind === "run"
@@ -1970,9 +1994,14 @@ INDEX_HTML = """<!doctype html>
     function preparedOutcomes(state) {
       const prepared = state.prepared;
       if (!prepared) return {};
-      const outcomes = {};
+      const outcomes = Object.create(null);
+      const priority = { "author DEG ready": 3, "needs group assignment": 2, "no usable table": 1, excluded: 0 };
       const put = (keys, outcome) => {
-        keys.filter(Boolean).forEach((key) => { outcomes[String(key)] = outcome; });
+        // Preserve each accession and prefer a usable route at shared publication keys.
+        keys.filter(Boolean).forEach((key) => {
+          const old = outcomes[String(key)];
+          if (!old || priority[outcome.label] > priority[old.label]) outcomes[String(key)] = outcome;
+        });
       };
       (prepared.studies || []).forEach((study) => {
         const files = study.files || [];
@@ -2793,7 +2822,10 @@ INDEX_HTML = """<!doctype html>
         const keyword = String(meta.demo_search_keyword || "").trim();
         const species = ["human", "mouse"].includes(String(meta.demo_search_species || "").toLowerCase())
           ? String(meta.demo_search_species).toLowerCase() : "human";
-        preferredDiscoverySpecies = species;
+        databaseSpecies = ["human", "mouse", "mixed"].includes(meta.database_species)
+          ? meta.database_species : "unknown";
+        preferredDiscoverySpecies = databaseSpecies === "mouse" || databaseSpecies === "human"
+          ? databaseSpecies : species;
         if (keyword) discoveryStates[species].suggestedQuery = keyword;
         const state = activeDiscoveryState();
         if (!state.query && !$("discoveryQuery").value.trim()) {
@@ -3090,8 +3122,13 @@ INDEX_HTML = """<!doctype html>
     // comparison; the reader was asked to type it again into an empty box.
     function suggestedContrastLabel(name) {
       const stem = String(name || "").replace(/^GSE\\d+_?/i, "").replace(/\\.(csv|tsv|txt|xlsx|xls)(\\.gz)?$/i, "");
-      const match = stem.match(/([^_. -]+)[_. -]+(?:vs|versus)[_. -]+([^_. -]+)/i);
-      return match ? `${match[1]} vs ${match[2]}` : "";
+      const parts = stem.split(/[_. -]+(?:vs|versus)[_. -]+/i);
+      if (parts.length !== 2) return "";
+      const label = text => text.replace(/[_. ]+/g, " ").trim();
+      const left = label(parts[0].replace(/^(?:(?:RNA[-_]?seq|DESeq2|edgeR|limma|DEG)[_. ]+)+/i, ""));
+      const right = label(parts[1].replace(/(?:[_. ]+(?:all|results?|genes?|DESeq2|out|DEGs?))+$/i, ""));
+      if (!left || !right || !/[a-z]/i.test(left) || !/[a-z]/i.test(right)) return "";
+      return left + " vs " + right;
     }
 
     const CONTROL_LABEL_RE = /(?<!anti[ -]?)(?<!non[ -]?)(?:^|[^a-z]|(?<=s[ih]))(control|ctrl|ctl|vehicle|veh|dmso|mock|untreated|unstim|wt|wild[ -]?type|sham|healthy|normal|normox(?:ia|ic)|baseline|parental|scramble|scr|si[ -]?(ctrl|nc|control|scr)|sh[ -]?(ctrl|nc|control|scr)|nc|non[ -]?target(ing)?|empty vector|ev)(?=$|[^a-z])/i;
@@ -4311,9 +4348,10 @@ INDEX_HTML = """<!doctype html>
       if (!atlasContextIsCurrent(context, generation)) return false;
       $("meta").innerHTML = [
         health.db_name,
+        speciesLabel(context.species),
         `DEGORA ${health.database_degora_version || health.degora_version}`,
         `${health.gene_count.toLocaleString()} genes`,
-        `${health.study_count.toLocaleString()} studies`,
+        `${health.study_count.toLocaleString()} contrasts`,
         `${health.source_unit_count.toLocaleString()} source units`
       ].map((text) => `<span>${esc(text)}</span>`).join("");
       return true;
@@ -4354,6 +4392,8 @@ INDEX_HTML = """<!doctype html>
       atlasLoadedContextKey = "";
       geneListRequestSerial += 1;
       geneDetailRequestSerial += 1;
+      $("evidenceTitle").textContent = "Evidence";
+      $("pendingFilters").hidden = true;
       page = { query: null, loaded: 0, total: 0 };
       currentGeneDetail = null;
       if (genesLoading) setGeneLoading(false);
@@ -4371,6 +4411,8 @@ INDEX_HTML = """<!doctype html>
       const generation = ++atlasContextGeneration;
       geneListRequestSerial += 1;
       geneDetailRequestSerial += 1;
+      $("evidenceTitle").textContent = "Evidence";
+      $("pendingFilters").hidden = true;
       page = { query: null, loaded: 0, total: 0 };
       currentGeneDetail = null;
       // Clear the filters with the context, not only the rows. A gene search left
@@ -4390,7 +4432,7 @@ INDEX_HTML = """<!doctype html>
           "species kept separate"
         ].map((text) => `<span>${esc(text)}</span>`).join("");
         $("status").textContent = `No ${speciesLabel(context.species)} discovery run`;
-        $("detail").innerHTML = `<div class="empty">Run a ${esc(speciesLabel(context.species))} discovery analysis before opening its evidence atlas. Human results are not shown in the Mouse workspace.</div>`;
+        $("detail").innerHTML = `<div class="empty">Run a ${esc(speciesLabel(context.species))} discovery analysis before opening its evidence atlas. Results from other species are not shown in this workspace.</div>`;
         atlasLoadedContextKey = context.key;
         return;
       }
@@ -4423,7 +4465,7 @@ INDEX_HTML = """<!doctype html>
           <td class="num">${fmt(primaryScore(gene), 2)}</td>
           <td class="num">${esc(gene.n_source_units)}</td>
           <td class="num">${fmt(Number(primaryConcordance(gene)) * 100, 1)}%</td>
-          <td class="num">${fmt(gene.weighted_lfc, 2)}</td>
+          <td class="num">${fmt(primaryLfc(gene), 2)}</td>
         </tr>`;
     }
 
@@ -4557,6 +4599,10 @@ INDEX_HTML = """<!doctype html>
       if (context.kind === "none") return false;
       currentGeneDetail = null;
       $("exportEvidence").disabled = true;
+      geneDetailRequestSerial += 1;
+      $("pendingFilters").hidden = true;
+      $("evidenceTitle").textContent = "Evidence";
+      $("detail").textContent = "Loading genes...";
       page = { query: currentQuery(), loaded: 0, total: 0 };
       return fetchGenePage(false, loadingTitle, loadingNote, context, generation);
     }
@@ -4565,6 +4611,8 @@ INDEX_HTML = """<!doctype html>
       if (context.kind === "none") return;
       const requestId = ++geneDetailRequestSerial;
       markSelected(symbol);
+      $("evidenceTitle").textContent = "Evidence · " + symbol;
+      $("detail").textContent = "Loading evidence...";
       currentGeneDetail = null;
       $("exportEvidence").disabled = true;
       let data;
@@ -4582,7 +4630,9 @@ INDEX_HTML = """<!doctype html>
       const evidenceRows = data.evidence.map((row) => {
         const kind = evidenceKind(row);
         const sampleSize = `${firstPresent(row.n_ctrl, "?")} / ${firstPresent(row.n_treat, "?")}`;
-        const sourceLabel = row.source_url ? "Open source" : "Unavailable";
+        const urls = String(row.contributing_source_urls || row.source_url || "")
+          .split(/;(?=https?:\\/\\/)/i).filter(url => safeHttpUrl(url));
+        const links = urls.map((url, i) => externalLink(url, urls.length > 1 ? "Source " + (i + 1) : "Open source"));
         return `<tr>
           <td>${esc(row.contributing_study_ids || row.study_id)}</td>
           <td>${esc(row.source_unit_id)}</td>
@@ -4596,7 +4646,7 @@ INDEX_HTML = """<!doctype html>
           <td class="num">${fmt(row.min_source_pvalue, 3)}</td>
           <td class="num">${fmt(row.min_source_padj, 3)}</td>
           <td class="num">${fmt(row.normalized_rank, 4)}</td>
-          <td>${externalLink(row.source_url, sourceLabel)}</td>
+          <td><span>${links.join(" · ") || "Unavailable"}</span></td>
         </tr>`;
       }).join("");
       $("detail").innerHTML = `
@@ -4607,9 +4657,9 @@ INDEX_HTML = """<!doctype html>
           <div class="metric" tabindex="0" data-tip="The DEGORA quality-weighted prioritization score: a relative index, not a probability."><span>Score</span><strong>${fmt(primaryScore(gene), 2)}</strong></div>
           <div class="metric" tabindex="0" data-tip="How many independent source units support this gene (one paper = one unit)."><span>Source support</span><strong>${esc(gene.support_label)}</strong></div>
           <div class="metric" tabindex="0" data-tip="Primary quality-weighted consensus regulation direction (up/down/flat) across the supporting sources."><span>Direction</span><strong>${esc(primaryDirectionLabel(gene))}</strong></div>
-          <div class="metric" tabindex="0" data-tip="Evidence-strength component combining repeated support and signal magnitude."><span>Evidence</span><strong>${fmt(gene.evidence_score, 2)}</strong></div>
-          <div class="metric" tabindex="0" data-tip="Contribution from how highly this gene ranked within each source's DEG list."><span>Rank signal</span><strong>${fmt(gene.rank_score_component, 2)}</strong></div>
-          <div class="metric" tabindex="0" data-tip="Sample-size-weighted mean log2 fold-change across supporting source units."><span>Weighted LFC</span><strong>${fmt(gene.weighted_lfc, 2)}</strong></div>
+          <div class="metric" tabindex="0" data-tip="Evidence-strength component combining repeated support and signal magnitude."><span>Evidence</span><strong>${fmt(firstPresent(gene.quality_evidence_score, gene.evidence_score), 2)}</strong></div>
+          <div class="metric" tabindex="0" data-tip="Contribution from how highly this gene ranked within each source's DEG list."><span>Rank signal</span><strong>${fmt(firstPresent(gene.quality_rank_score_component, gene.rank_score_component), 2)}</strong></div>
+          <div class="metric" tabindex="0" data-tip="Quality-weighted mean log2 fold-change. Older databases without this field show the sample-size-weighted mean."><span>${gene.quality_weighted_lfc == null ? "Sample-weighted LFC" : "Quality-weighted LFC"}</span><strong>${fmt(primaryLfc(gene), 2)}</strong></div>
           <div class="metric" tabindex="0" data-tip="Effect/rank/direction-focused prioritization score."><span>Priority</span><strong>${fmt(gene.priority_score, 2)}</strong></div>
           <div class="metric" tabindex="0" data-tip="Conditional 0-100 summary over available diagnostics. Support, source quality, and direction confidence are mandatory; LOO participates only when evaluable, with available weights renormalized. This field does not determine the primary rank."><span>Reliability · ${esc(reliabilityBasisLabel(gene))}</span><strong>${fmt(gene.evidence_reliability_score, 2)}</strong></div>
           <div class="metric" tabindex="0" data-tip="Quality-weighted direction-consistency index, shrunk toward 50% when evidence is weak or discordant."><span>Direction confidence</span><strong>${fmt(Number(primaryDirectionConfidence(gene)) * 100, 1)}%</strong></div>
@@ -4640,6 +4690,10 @@ INDEX_HTML = """<!doctype html>
         </table>
         </div>
       `;
+      const headers = Array.from(document.querySelectorAll("#detail thead th"), th => th.textContent);
+      document.querySelectorAll("#detail tbody tr").forEach(row => {
+        Array.from(row.cells).forEach((cell, i) => { cell.dataset.label = headers[i]; });
+      });
     }
 
     async function exportGeneRanking() {
@@ -4650,7 +4704,9 @@ INDEX_HTML = """<!doctype html>
       button.disabled = true;
       button.textContent = "Preparing CSV...";
       $("status").textContent = "Preparing complete filtered ranking...";
-      const exportQuery = currentQuery();
+      // Freeze the query that produced the displayed rows, including the sort.
+      const exportQuery = new URLSearchParams(page.query);
+      const exportedPage = page;
       const records = [];
       let offset = 0;
       try {
@@ -4660,6 +4716,7 @@ INDEX_HTML = """<!doctype html>
           params.set("offset", String(offset));
           const data = await getJson(`${atlasApi("/genes", context)}?${params.toString()}`);
           if (!atlasContextIsCurrent(context, generation)) return;
+          if (page !== exportedPage) return;
           const batch = data.genes || [];
           records.push(...batch);
           offset += batch.length;
@@ -4668,23 +4725,23 @@ INDEX_HTML = """<!doctype html>
         const headers = [
           "quality_weighted_rank", "evidence_tier", "gene_symbol", "quality_weighted_top_percent",
           "quality_weighted_score", "n_source_units", "quality_weighted_sign_concordance",
-          "weighted_lfc", "quality_weighted_consensus_direction", "support_label"
+          "weighted_lfc", "quality_weighted_consensus_direction", "support_label", "quality_weighted_lfc"
         ];
         const rows = records.map((gene) => [
           primaryRank(gene), gene.evidence_tier, gene.gene_symbol, primaryTopPercent(gene),
           primaryScore(gene), gene.n_source_units, primaryConcordance(gene), gene.weighted_lfc,
-          primaryDirection(gene), gene.support_label
+          primaryDirection(gene), gene.support_label, gene.quality_weighted_lfc
         ]);
         const runLabel = context.kind === "run" ? context.runId : "submitted";
         downloadCsv(`degora_${context.species}_${runLabel}_ranking.csv`, headers, rows);
         $("status").textContent = `Downloaded ${records.length.toLocaleString()} filtered genes`;
       } catch (error) {
-        if (atlasContextIsCurrent(context, generation)) $("status").textContent = `CSV export failed: ${error.message}`;
+        if (page === exportedPage && atlasContextIsCurrent(context, generation)) $("status").textContent = `CSV export failed: ${error.message}`;
       } finally {
         button.textContent = "Download ranking CSV";
         if (atlasContextIsCurrent(context, generation)) {
           window.setTimeout(() => {
-            if (atlasContextIsCurrent(context, generation)) updateGeneStatus();
+            if (page === exportedPage && atlasContextIsCurrent(context, generation)) updateGeneStatus();
           }, 1200);
         }
       }
@@ -4705,7 +4762,7 @@ INDEX_HTML = """<!doctype html>
         row.contributing_source_input_types || row.source_input_type, row.table_scope,
         row.contributing_pipelines || row.pipeline, row.contributing_assay_types || row.assay_type,
         row.n_ctrl, row.n_treat, row.source_reliability_weight, row.lfc, row.min_source_pvalue,
-        row.min_source_padj, row.normalized_rank, row.source_url
+        row.min_source_padj, row.normalized_rank, row.contributing_source_urls || row.source_url
       ]);
       downloadCsv(`degora_${currentAtlasContext().species}_${gene.gene_symbol}_evidence.csv`, headers, rows);
     }
@@ -4963,18 +5020,39 @@ INDEX_HTML = """<!doctype html>
     });
     // Enter worked in the gene box but not in the source-unit box next to it.
     ["query", "minUnits"].forEach((id) => {
+      $(id).addEventListener("input", () => { $("pendingFilters").hidden = false; });
       $(id).addEventListener("keydown", (event) => {
         if (event.key === "Enter") loadGenes();
       });
     });
+    async function selectGene(symbol) {
+      const pending = loadGene(symbol);
+      const request = geneDetailRequestSerial;
+      // Wait for the cards to occupy their final height. Scrolling a short
+      // loading placeholder first leaves the heading near the bottom.
+      await pending;
+      if (request === geneDetailRequestSerial && window.matchMedia("(max-width: 980px)").matches) {
+        $("evidenceTitle").focus({ preventScroll: true });
+        $("evidenceTitle").scrollIntoView({ block: "start" });
+        // Only the main panel should scroll. Some browsers also move the
+        // document, placing the selected heading under the sticky header.
+        document.documentElement.scrollTop = 0;
+      }
+    }
+    $("backToGenes").addEventListener("click", () => {
+      const row = document.querySelector("#genes tr.selected") || $("query");
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "center" });
+      document.documentElement.scrollTop = 0;
+    });
     $("genes").addEventListener("click", (event) => {
       const row = event.target.closest("tr");
-      if (row && row.dataset.gene) loadGene(row.dataset.gene);
+      if (row && row.dataset.gene) selectGene(row.dataset.gene);
     });
     $("genes").addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       const row = event.target.closest("tr");
-      if (row && row.dataset.gene) { event.preventDefault(); loadGene(row.dataset.gene); }
+      if (row && row.dataset.gene) { event.preventDefault(); selectGene(row.dataset.gene); }
     });
 
     const tip = $("tip");
@@ -5227,7 +5305,7 @@ GENE_SORT_COLUMNS = {
     "score": (PRIMARY_SCORE_COLUMN, "DESC", "degora_score"),
     "units": ("n_source_units", "DESC", "n_source_units"),
     "sign": (PRIMARY_CONCORDANCE_COLUMN, "DESC", "sign_concordance"),
-    "lfc": ("weighted_lfc", "DESC", "weighted_lfc"),
+    "lfc": ("quality_weighted_lfc", "DESC", "weighted_lfc"),
 }
 
 
@@ -5251,19 +5329,29 @@ def _database_gene_species(connection: sqlite3.Connection) -> str | None:
     mouse symbol merely because one evidence table lacked scope.
     """
 
+    scope = _database_species_scope(connection)
+    return _DATABASE_SPECIES_ALIASES.get(scope)
+
+
+def _database_species_scope(connection: sqlite3.Connection) -> str:
+    """Scope is derived from the DB, never a discovery preference or filename."""
     observed: set[str] = set()
-    found_value = False
+    incomplete = False
     for table in ("studies", "gene_evidence"):
         if "species" not in _table_columns(connection, table):
             continue
         for row in connection.execute(f"SELECT DISTINCT species FROM {table}"):
-            found_value = True
             label = str(row[0] or "").strip().casefold()
             normalized = _DATABASE_SPECIES_ALIASES.get(label)
             if normalized is None:
-                return None
-            observed.add(normalized)
-    return next(iter(observed)) if found_value and len(observed) == 1 else None
+                incomplete = True
+            else:
+                observed.add(normalized)
+    if len(observed) > 1:
+        return "mixed"
+    if incomplete or not observed:
+        return "unknown"
+    return "mouse" if "Mus musculus" in observed else "human"
 
 
 def _column_or_fallback(preferred: str, fallback: str, available: set[str]) -> str:
@@ -5965,7 +6053,9 @@ class DegoraRequestHandler(BaseHTTPRequestHandler):
     def _meta(self) -> dict[str, str]:
         with closing(_connect(self.server.db_path)) as connection:
             rows = _row_dicts(connection.execute("SELECT key, value FROM meta ORDER BY key"))
+            scope = _database_species_scope(connection)
         meta = {row["key"]: row["value"] for row in rows}
+        meta["database_species"] = scope
         if not _is_loopback_host(self.server.server_address[0]):
             return _redact_meta_for_network(meta)
         return meta

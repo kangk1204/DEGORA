@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 
 import pytest
@@ -52,7 +53,7 @@ def test_the_card_offers_a_group_suggestion_from_sample_labels() -> None:
     assert "const CONTROL_LABEL_RE = /(?<!anti[ -]?)(?<!non[ -]?)(?:^|[^a-z]|(?<=s[ih]))(control|ctrl|" in INDEX_HTML
 
 
-@pytest.mark.skipif(subprocess.run(["which", "node"], capture_output=True).returncode != 0, reason="node not available")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_group_suggestion_and_label_prefill_behave(tmp_path) -> None:
     """Run the two pure-ish functions in node against a minimal fake row."""
 
@@ -100,7 +101,7 @@ console.log(JSON.stringify(out));
     assert lines[0] == "control,control,treatment,treatment|rapamycin vs vehicle"
     assert lines[1] == "control,control,treatment,treatment|siHIF1A vs siControl"
     assert lines[2].startswith(",,,|Two groups by treatment (A-485 / CPI-637), but neither reads as a control")
-    assert lines[3] == "ATRA vs cntrl|"
+    assert lines[3] == "ATRA vs cntrl SKNO1|"
     assert lines[4].startswith("-,-,-,-,-,-|treatment has 3 values (vehicle / drugA")  # a three-arm design is not split
     assert lines[5] == "-,-,-,-|both"
     assert lines[6] == "-,-,-,-|neither"  # "anti-control" is not a control

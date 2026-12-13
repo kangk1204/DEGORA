@@ -12,6 +12,26 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+
+def species_identity(label: str) -> str:
+    """Normalize equivalent catalog labels without guessing a missing species."""
+    value = label.strip()
+    return {
+        "human": "Homo sapiens", "homo sapiens": "Homo sapiens",
+        "mouse": "Mus musculus", "mus musculus": "Mus musculus",
+    }.get(value.casefold(), value)
+
+
+def require_single_species(labels: Iterable[str]) -> None:
+    """A shared gene symbol cannot establish replication across organisms."""
+    identities = {species_identity(label).casefold() for label in labels if label.strip()}
+    if len(identities) > 1:
+        raise ValueError(
+            "Multiple species in one analysis (" + ", ".join(sorted(identities)) +
+            "). Run each species separately. Cross-species pooling cannot count as independent support."
+        )
+
+
 IDENTIFIER_PATTERNS = (
     ("Ensembl ID", re.compile(r"^ENS[A-Z]*[GT]\d{6,}(\.\d+)?$", re.IGNORECASE)),
     ("RefSeq ID", re.compile(r"^[NX][MRP]_\d+(\.\d+)?$", re.IGNORECASE)),

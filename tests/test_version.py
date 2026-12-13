@@ -11,13 +11,14 @@ import degora
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_v0439_keeps_the_v13_scoring_and_aggregation_contract() -> None:
-    assert degora.__version__ == "0.4.39"
+def test_v050_versions_evidence_separately_from_the_v13_formula() -> None:
+    assert degora.__version__ == "0.5.0"
+    assert degora.EVIDENCE_POLICY_VERSION == "degora_evidence_v2_single_species_active_rows"
     assert degora.SCORE_VERSION == "degora_score_v1_3_source_unit_mean"
 
 
 def test_gene_identity_is_versioned_separately_from_the_score() -> None:
-    # v0.4.39 changed which labels are the same gene without touching the formula,
+    # v0.5.0 changed which labels are the same gene without touching the formula,
     # so a run records both and two runs are comparable gene-for-gene only when the
     # resolution version matches as well.
     assert degora.GENE_SYMBOL_RESOLUTION_VERSION == (

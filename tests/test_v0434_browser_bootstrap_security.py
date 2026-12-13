@@ -58,6 +58,7 @@ def test_private_bootstrap_argv_is_nonsecret_owner_only_and_authenticates(tmp_pa
         captured["directory_mode"] = bootstrap.parent.stat().st_mode & 0o777
         return True
 
+    monkeypatch.setattr(api, "_running_under_wsl", lambda: False)
     monkeypatch.setattr(api.webbrowser, "open", fake_open)
     cleanup = api._open_browser_with_private_bootstrap(target)
     try:
@@ -117,6 +118,7 @@ def test_private_bootstrap_has_an_independent_bounded_cleanup_timer(monkeypatch,
 
     monkeypatch.setattr(api.tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(api.threading, "Timer", FakeTimer)
+    monkeypatch.setattr(api, "_running_under_wsl", lambda: False)
     monkeypatch.setattr(api.webbrowser, "open", fake_open)
 
     cleanup = api._open_browser_with_private_bootstrap("http://127.0.0.1:8765#token=secret")

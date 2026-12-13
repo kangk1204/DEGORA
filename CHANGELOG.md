@@ -2,12 +2,46 @@
 
 Historical release notes are kept here so the README remains focused on installation and first use.
 
-## 0.4.39 (unreleased)
+## 0.5.0
 
-The score formula is unchanged at v1.3: `SCORE_VERSION` remains
-`degora_score_v1_3_source_unit_mean`, and no weight, eligibility rule or rank
-semantics moved. Gene *identity* did change, so this release adds a second
-version string beside it.
+For new analyses, use v0.5.0. Preserve [v0.4.38](https://github.com/kangk1204/DEGORA/releases/tag/v0.4.38)
+for reproduction of that release. See [upgrade instructions](README.md#upgrading-from-v0438).
+This release includes the previously unreleased 0.4.39 work.
+
+### Changes that can affect ranks
+
+The score formula and component weights stay at v1.3
+(`degora_score_v1_3_source_unit_mean`). Inputs and evidence can change.
+Score metadata now records `evidence_policy_version` alongside the formula
+and gene resolution versions.
+
+- Exclude neutral rows and infinite effects from independent support, even
+  when an old table carries finite signed z values. Stop on inconsistent
+  signed effects in harmonized inputs with p-values. Previously capped
+  infinite effects are excluded. Audit counts can overlap.
+- Reject mixed declared species, selected count libraries with zero or
+  nonfinite totals, and opposite-sign winners tied across all statistical
+  duplicate-selection criteria. Resolve the input before retrying.
+- Attribute pipelines, URLs and other source information to the contrasts
+  contributing to each gene. Keep control and treatment counts paired within
+  a single contrast. Missing counts cannot create a complete pair.
+
+### Dashboard and reruns
+
+- Derive the submitted atlas species and CSV filenames from database evidence.
+  Flag unknown or legacy mixed scope. Download the last applied ranking even
+  if the search box contains newer text.
+- Display and sort the primary quality-weighted LFC, show matching evidence
+  and rank components, and keep both LFC columns in the ranking CSV.
+- Retain usable evidence when several datasets share a publication. Keep
+  compound condition labels intact. Leave ambiguous comparisons for review.
+- Label minimum units, link mobile selections to the matching evidence cards,
+  and return focus to the chosen gene on request.
+- When reusing a results directory, archive recognized default ablation outputs
+  and, with `--no-excel`, the verified workbook set. Report unrecognized files.
+- Test WSL and native browser launching separately.
+
+### Gene symbols, direction review and public discovery
 
 **Retired human gene symbols now resolve to the current symbol.** DEGORA joins source
 tables on the gene symbol, and the previous release resolved only Excel date

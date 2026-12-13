@@ -487,6 +487,7 @@ def test_open_browser_receives_only_a_private_bootstrap_file_url(tmp_path, monke
         return True
 
     monkeypatch.setattr(api, "create_server", fake_create_server)
+    monkeypatch.setattr(api, "_running_under_wsl", lambda: False)
     monkeypatch.setattr(api.webbrowser, "open", capture_bootstrap)
 
     api.serve(db, quiet=True, open_browser=True)
@@ -801,6 +802,7 @@ def test_serve_authentication_configuration_covers_secure_opt_out_and_network_pa
     def browser_failure(_url):
         raise RuntimeError("desktop unavailable")
 
+    monkeypatch.setattr(api, "_running_under_wsl", lambda: False)
     monkeypatch.setattr(api.webbrowser, "open", browser_failure)
     api.serve(db, host="0.0.0.0", allow_network=True, open_browser=True, quiet=True)
     generated_token = created[-1]["kwargs"]["access_token"]

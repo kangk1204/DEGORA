@@ -643,6 +643,79 @@ def _validate_for_run(config: Path, min_studies: int, progress: "_RunProgress") 
     return validation
 
 
+def _archive_previous_exports(output_dir: Path, *, no_excel: bool) -> None:
+    """Retire optional exports under the caller's run lock, without deleting user files."""
+    import csv
+    import tempfile
+    from contextlib import ExitStack
+
+    from .excel_export import DEFAULT_WORKBOOK_NAME, verify_run_workbook_export
+    from .provenance import artifact_output_lock, artifact_provenance_path, artifact_source_path
+
+    def warn(kind: str) -> None:
+        print(
+            f"Warning: unverified {kind} files remain in {output_dir}. "
+            "They do not belong to this run. Use a new results directory to avoid confusion.",
+            file=sys.stderr,
+        )
+
+    files: list[Path] = []
+    if no_excel:
+        workbook = output_dir / DEFAULT_WORKBOOK_NAME
+        bundle = [
+            path
+            for item in (workbook, workbook.with_suffix(".manifest.json"), workbook.with_suffix(".validation.txt"))
+            for path in (item, artifact_source_path(item), artifact_provenance_path(item))
+        ]
+        if any(path.exists() or path.is_symlink() for path in bundle):
+            try:
+                if not all(path.is_file() and not path.is_symlink() for path in bundle):
+                    raise ValueError("unrecognized workbook set")
+                verify_run_workbook_export(workbook)
+            except (ValueError, OSError):
+                warn("workbook")
+            else:
+                files.extend(bundle)
+
+    def has_columns(path: Path, required: set[str]) -> bool:
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                return required.issubset(next(csv.reader(handle), []))
+        except (OSError, UnicodeError, csv.Error):
+            return False
+
+    with ExitStack() as locks:
+        folder = output_dir / "ablation"
+        if folder.is_symlink() or (folder.exists() and folder.resolve().parent != output_dir.resolve()):
+            warn("ablation")
+        elif folder.is_dir():
+            locks.enter_context(artifact_output_lock(folder))
+            summary = folder / "degora_ablation_summary.csv"
+            ranks = folder / "degora_ablation_ranks.csv"
+            if has_columns(summary, {"ablation", "spearman_vs_full"}) and has_columns(ranks, {"gene_symbol", "full"}):
+                files.extend([summary, ranks])
+            elif any(path.exists() or path.is_symlink() for path in (summary, ranks)):
+                warn("ablation")
+
+        if not files:
+            return
+        archive = Path(tempfile.mkdtemp(prefix="previous-run-", dir=output_dir))
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for path in files:
+                dest = archive / path.relative_to(output_dir)
+                dest.parent.mkdir(exist_ok=True)
+                path.rename(dest)
+                moved.append((path, dest))
+        except OSError as exc:
+            for original, copy in reversed(moved):
+                copy.rename(original)
+            raise CliUsageError(f"Could not archive previous exports ({exc}). Try a new results directory.") from exc
+        print(f"Previous exports moved to {archive}. Run degora ablate again for new ranks.", file=sys.stderr)
+
+
 def _run_pipeline(
     args: argparse.Namespace,
     serve_after: bool,
@@ -714,6 +787,7 @@ def _run_pipeline(
         },
         metrics_path=output_dir / "degora_score_db_summary.json",
     )
+    _archive_previous_exports(output_dir, no_excel=getattr(args, "no_excel", False))
     if int(summary.get("n_gene_scores", 0) or 0) == 0:
         raise CliUsageError(
             f"DEGORA scored zero genes at min_studies={min_studies}. No gene had usable, "
@@ -738,7 +812,7 @@ def _run_pipeline(
         except Exception as exc:  # noqa: BLE001 - convert to the stable user-facing CLI error contract
             raise CliUsageError(
                 f"Excel workbook export failed ({type(exc).__name__}: {exc}). CSV and SQLite "
-                "artifacts were written, but the default run contract is incomplete. Fix the "
+                "artifacts were written, but the default run contract is incomplete. Any existing workbook belongs to a previous run. Fix the "
                 "export error and rerun, or explicitly use --no-excel if a workbook is not needed."
             ) from exc
         workbook_size = workbook_path.stat().st_size if workbook_path.exists() else 0

@@ -1029,9 +1029,9 @@ def test_ablate_rejects_a_malformed_weight_spec(tmp_path, capsys) -> None:
 def test_vectorised_rra_and_effect_meta_match_a_per_gene_loop() -> None:
     from scipy.stats import beta, t as t_dist
 
-    from degora.score_db import _effect_meta_layer, _rra_beta_layer, _score_ready_harmonized, study_gene_evidence
+    from degora.score_db import _effect_meta_layer, _rra_beta_layer, study_gene_evidence
 
-    evidence = study_gene_evidence(_score_ready_harmonized(_corpus_for_ablation())[0])
+    evidence = study_gene_evidence(_corpus_for_ablation())
     n_lists = int(evidence["source_unit_id"].nunique())
 
     rra = _rra_beta_layer(evidence, total_source_units=n_lists, min_studies=2).set_index("gene_symbol")

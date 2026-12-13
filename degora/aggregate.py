@@ -12,6 +12,7 @@ import pandas as pd
 from numpy.typing import NDArray
 from scipy.stats import norm
 
+from .identifiers import require_single_species
 from .stats import bh_adjust
 
 
@@ -431,6 +432,8 @@ def source_unit_rows_for_aggregation(harmonized: pd.DataFrame) -> pd.DataFrame:
                 frame[column] = pd.Series(dtype=dtype)
         return frame
 
+    if "species" in harmonized.columns:
+        require_single_species(str(label) for label in harmonized["species"].dropna().unique())
     # Resolve temporal selection from the raw harmonized rows.  In particular, an
     # unusable earliest row must not be dropped before `early` is chosen, because
     # doing so silently substitutes a later biological time point.  Numeric
@@ -468,6 +471,23 @@ def source_unit_rows_for_aggregation(harmonized: pd.DataFrame) -> pd.DataFrame:
     total_samples = np.where(usable_counts, n_ctrl + n_treat, 1.0)
     frame["_weight"] = np.where(usable_counts, np.sqrt(total_samples), 1.0)
     frame["_weight"] = np.minimum(frame["_weight"], MAX_SOURCE_SAMPLE_WEIGHT)
+    # Old exports may carry a finite rank and z=0 for audit-only rows.
+    # Keep their time labels for early/late selection, but never let their
+    # z contribute to peak selection or to the independent-source count.
+    neutral = frame["lfc"].eq(0)
+    if "pvalue" in frame:
+        neutral |= pd.to_numeric(frame["pvalue"], errors="coerce").eq(1)
+    inactive = neutral.fillna(False) | np.isinf(frame["lfc"])
+    frame.loc[inactive, "signed_z"] = np.nan
+    if "pvalue" in frame:
+        opposite = ((frame["signed_z"] > 0) & (frame["lfc"] < 0)) | (
+            (frame["signed_z"] < 0) & (frame["lfc"] > 0)
+        )
+        if opposite.any():
+            raise ValueError(
+                "Harmonized signed_z and lfc have opposite signs in "
+                f"{int(opposite.sum())} row(s). Check contrast direction and harmonize the source again."
+            )
     frame = _apply_time_course_mode(frame)
     # Drop non-finite effect values (mirrors harmonize.py) only after time-course
     # selection. An inf signed_z would otherwise make Stouffer and heterogeneity

@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 from scipy.stats import beta, norm
 from scipy.stats import t as t_dist
 
-from . import GENE_SYMBOL_RESOLUTION_VERSION, SCORE_VERSION, runtime_version_info
+from . import EVIDENCE_POLICY_VERSION, GENE_SYMBOL_RESOLUTION_VERSION, SCORE_VERSION, runtime_version_info
 from .aggregate import (
     SOURCE_UNIT_COLLAPSE_RULE,
     STOUFFER_WEIGHT_RULE,
@@ -641,22 +641,16 @@ def _negative_correlation_is_significant(rho: float, n_overlap: float) -> bool:
     return bool(t_dist.cdf(t_value, n_overlap - 2) < DIRECTION_CONFLICT_ALPHA)
 
 
-def _score_ready_harmonized(harmonized: pd.DataFrame, *, lfc_cap: float = 10.0) -> tuple[pd.DataFrame, int]:
-    """Return a scoring copy with non-finite LFC values capped for display math."""
-
-    frame = harmonized.copy()
-    if "lfc" not in frame.columns:
-        return frame, 0
-    lfc = pd.to_numeric(frame["lfc"], errors="coerce")
-    nonfinite = np.isinf(lfc.to_numpy(dtype=float))
-    if not nonfinite.any():
-        frame["lfc"] = lfc
-        return frame, 0
-    signs = np.sign(lfc.loc[nonfinite].to_numpy(dtype=float))
-    signs = np.where(signs == 0, 1.0, signs)
-    frame.loc[nonfinite, "lfc"] = signs * float(lfc_cap)
-    frame["lfc"] = pd.to_numeric(frame["lfc"], errors="coerce")
-    return frame, int(nonfinite.sum())
+def _eligibility_metadata(frame: pd.DataFrame) -> dict[str, Any]:
+    """Record the handling of legacy rows without changing their rank universe."""
+    lfc = _as_numeric(frame, "lfc")
+    neutral = lfc.eq(0) | _as_numeric(frame, "pvalue").eq(1)
+    return {
+        "evidence_policy_version": EVIDENCE_POLICY_VERSION,
+        "n_legacy_neutral_rows_excluded": int((neutral & np.isfinite(_as_numeric(frame, "signed_z"))).sum()),
+        "n_infinite_lfc_rows_excluded": int(np.isinf(lfc).sum()),
+        "n_nonfinite_lfc_capped_for_score": 0,
+    }
 
 
 def _validate_active_evidence_contract(harmonized: pd.DataFrame) -> None:
@@ -668,8 +662,8 @@ def _validate_active_evidence_contract(harmonized: pd.DataFrame) -> None:
     replication and metadata that contradict the score. An inactive neutral audit
     row may omit the unscored counterpart field, but a present malformed effect or
     p-value is never treated as missing merely because the row will be dropped.
-    Infinite effects remain the one documented exception:
-    ``_score_ready_harmonized`` caps and reports them before either lane runs.
+    Both aggregation paths exclude infinite effects and neutral observations.
+    Metadata records legacy rows that arrived with a finite score.
     """
 
     required = {"signed_z", "normalized_rank", "lfc", "pvalue"}
@@ -918,7 +912,7 @@ def _source_quality_weight_frame(frame: pd.DataFrame) -> pd.Series:
 
 def _metadata_for_study_gene_units(frame: pd.DataFrame) -> pd.DataFrame:
     group_cols = ["gene_symbol", "source_unit_id"]
-    source_unit_string_specs = [
+    gene_source_string_specs = [
         ("paper_id", "paper_id"),
         ("pipeline", "pipeline"),
         ("assay_type", "assay_type"),
@@ -944,8 +938,6 @@ def _metadata_for_study_gene_units(frame: pd.DataFrame) -> pd.DataFrame:
         ("contributing_platforms", "platform"),
         ("contributing_normalizations", "normalization"),
         ("contributing_probe_collapse", "probe_collapse"),
-    ]
-    gene_source_string_specs = [
         ("duration_h", "duration_h"),
         ("time_course_mode", "time_course_mode"),
         ("temporal_mode", "temporal_mode"),
@@ -957,7 +949,6 @@ def _metadata_for_study_gene_units(frame: pd.DataFrame) -> pd.DataFrame:
     ]
     output_columns = [
         *group_cols,
-        *[target for target, _source in source_unit_string_specs],
         *[target for target, _source in gene_source_string_specs],
         "n_ctrl",
         "n_treat",
@@ -965,34 +956,44 @@ def _metadata_for_study_gene_units(frame: pd.DataFrame) -> pd.DataFrame:
         "min_source_pvalue",
         "min_source_padj",
     ]
-    sorted_frame = frame.sort_values([*group_cols, "study_id"])
-    # Coerce once instead of running a Python-level to_numeric per group.
-    for count_column in ("n_ctrl", "n_treat"):
-        if count_column in sorted_frame.columns:
-            sorted_frame[count_column] = pd.to_numeric(sorted_frame[count_column], errors="coerce")
-    base = sorted_frame.groupby(group_cols, as_index=False, sort=False).agg(
-        n_ctrl=("n_ctrl", "min"),
-        n_treat=("n_treat", "min"),
+    # All evidence fields refer to the same selected gene/contrast rows.
+    # Number the groups once so repeated provenance fields do not require
+    # separate full-table joins or a Python callback per gene.
+    sorted_frame = frame.sort_values([*group_cols, "study_id"]).reset_index(drop=True)
+    groups = sorted_frame.groupby(group_cols, sort=False, observed=True)
+    group_id = groups.ngroup()
+    out = groups.agg(
         n_genes_in_study=("n_genes_in_study", "max"),
         min_source_pvalue=("pvalue", "min"),
         min_source_padj=("padj", "min"),
-    )
+    ).reset_index()
 
-    source_unit_meta = sorted_frame[["source_unit_id"]].drop_duplicates().copy()
-    for target, source in source_unit_string_specs:
-        values = sorted_frame[["source_unit_id", source]].copy()
-        values[source] = _map_unique(values[source], _clean_join_label)
-        values = values.loc[values[source].ne("")].drop_duplicates().sort_values(["source_unit_id", source])
-        joined = values.groupby("source_unit_id", sort=False)[source].agg(";".join).rename(target).reset_index()
-        source_unit_meta = source_unit_meta.merge(joined, on="source_unit_id", how="left")
+    # Choose a real pair from the weakest contributing contrast. Missing
+    # counts cap quality at the unknown level, never upgrading a smaller
+    # known arm (e.g. one replicate) to that level.
+    counts = sorted_frame[["n_ctrl", "n_treat"]].apply(pd.to_numeric, errors="coerce")
+    missing = ~np.isfinite(counts).all(axis=1)
+    counts.loc[missing, :] = np.nan
+    weakest = counts.min(axis=1).fillna(1.5).groupby(group_id, sort=False).idxmin()
+    out[["n_ctrl", "n_treat"]] = counts.loc[weakest].reset_index(drop=True)
 
-    out = base.merge(source_unit_meta, on="source_unit_id", how="left")
+    # Join distinct labels only for actual multi-label groups. A gene may
+    # occur in just one contrast of a multi-pipeline publication.
+    joined_columns: dict[str, str] = {}
     for target, source in gene_source_string_specs:
-        values = sorted_frame[[*group_cols, source]].copy()
-        values[source] = _map_unique(values[source], _clean_join_label)
-        values = values.loc[values[source].ne("")].drop_duplicates().sort_values([*group_cols, source])
-        joined = values.groupby(group_cols, sort=False)[source].agg(";".join).rename(target).reset_index()
-        out = out.merge(joined, on=group_cols, how="left")
+        if source in joined_columns:
+            out[target] = out[joined_columns[source]]
+            continue
+        labels = _map_unique(sorted_frame[source], _clean_join_label)
+        values = pd.DataFrame({"group": group_id, "label": labels})
+        values = values.loc[values["label"].ne("")].drop_duplicates()
+        multiple = values["group"].duplicated(keep=False)
+        single = values.loc[~multiple].set_index("group")["label"]
+        if multiple.any():
+            many = values.loc[multiple].sort_values("label").groupby("group", sort=False)["label"].agg(";".join)
+            single = pd.concat([single, many])
+        out[target] = single.reindex(out.index, fill_value="")
+        joined_columns[source] = target
 
     for column in output_columns:
         if column not in out.columns:
@@ -2193,7 +2194,7 @@ def degora_score_table(
     validate_normalized_rank(harmonized, context="DEGORA score table")
     _validate_active_evidence_contract(harmonized)
 
-    score_harmonized, n_nonfinite_lfc_capped = _score_ready_harmonized(harmonized)
+    score_harmonized = harmonized
     evidence = study_gene_evidence(score_harmonized)
     # Component/weight ablations repeatedly score the same harmonized evidence.
     # These provenance advisories are invariant to every ablation and are not a
@@ -2246,7 +2247,7 @@ def degora_score_table(
             "n_source_unit_gene_evidence_rows": int(len(evidence)),
             "n_source_units_total": int(evidence["source_unit_id"].nunique()) if not evidence.empty else 0,
             "n_contrasts_total": int(harmonized["study_id"].nunique()) if "study_id" in harmonized.columns else 0,
-            "n_nonfinite_lfc_capped_for_score": n_nonfinite_lfc_capped,
+            **_eligibility_metadata(harmonized),
             "independent_unit_for_consensus": "source_unit_id (paper_id when available, otherwise study_id)",
             "source_unit_collapse_rule": SOURCE_UNIT_COLLAPSE_RULE,
             "stouffer_weight_rule": STOUFFER_WEIGHT_RULE,
@@ -2586,7 +2587,7 @@ def degora_score_table(
         "n_source_direction_conflicts": int(source_quality_diagnostics["source_direction_conflict_flag"].sum()) if not source_quality_diagnostics.empty else 0,
         "source_direction_conflict_rule": DIRECTION_CONFLICT_RULE,
         "n_contrasts_total": int(harmonized["study_id"].nunique()) if "study_id" in harmonized.columns else 0,
-        "n_nonfinite_lfc_capped_for_score": n_nonfinite_lfc_capped,
+        **_eligibility_metadata(harmonized),
         "independent_unit_for_consensus": "source_unit_id (paper_id when available, otherwise study_id)",
         "source_unit_collapse_rule": SOURCE_UNIT_COLLAPSE_RULE,
         "stouffer_weight_rule": STOUFFER_WEIGHT_RULE,

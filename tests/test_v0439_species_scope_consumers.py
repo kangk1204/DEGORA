@@ -278,3 +278,17 @@ def test_discovery_fallback_passes_its_scientific_species_to_reanalysis(
 
     assert set(pd.read_csv(row["source_path"])["gene_symbol"]) == expected_symbols
     assert summary["species"] == normalize_species(species).scientific_name
+
+
+@pytest.mark.parametrize(
+    ("species", "scope"),
+    [(["Mouse"], "mouse"), (["Homo sapiens"], "human"), (["human", "mouse"], "mixed"), (None, "unknown")],
+)
+def test_meta_uses_database_species_over_demo_preference(tmp_path, species, scope) -> None:
+    db = _write_gene_database(tmp_path / "meta.db", genes=["ARF4"], species=species)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE meta (key TEXT, value TEXT)")
+        conn.execute("INSERT INTO meta VALUES ('demo_search_species', 'human')")
+    handler = _handler()
+    handler.server.db_path = db
+    assert handler._meta()["database_species"] == scope

@@ -146,8 +146,9 @@ def test_stouffer_exact_null_uses_positive_zero_neglog10() -> None:
             "study_id": ["S1", "S2"],
             "paper_id": ["P1", "P2"],
             "gene_symbol": ["NULL_GENE", "NULL_GENE"],
-            "signed_z": [0.0, 0.0],
-            "lfc": [0.0, 0.0],
+            # Active observations that cancel exactly. Zero-effect rows are audit-only.
+            "signed_z": [1.0, -1.0],
+            "lfc": [0.5, -0.5],
             "n_ctrl": [3, 3],
             "n_treat": [3, 3],
             "normalized_rank": [0.5, 0.5],
@@ -167,8 +168,9 @@ def test_rank_product_exact_null_uses_positive_zero_score() -> None:
             "study_id": ["S1", "S2"],
             "paper_id": ["P1", "P2"],
             "gene_symbol": ["NULL_GENE", "NULL_GENE"],
-            "signed_z": [0.0, 0.0],
-            "lfc": [0.0, 0.0],
+            # Active observations that cancel exactly. Zero-effect rows are audit-only.
+            "signed_z": [1.0, -1.0],
+            "lfc": [0.5, -0.5],
             "n_ctrl": [3, 3],
             "n_treat": [3, 3],
             "normalized_rank": [1.0, 1.0],

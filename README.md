@@ -26,11 +26,13 @@ source-resolved evidence for each gene.
 
 ## Quickstart
 
-For a stable first run, use the tagged v0.4.38 release. The changes planned for
-v0.4.39 remain on the development branch until release verification is complete:
+Use v0.5.0 for a new analysis. To reproduce the published release, keep
+[the v0.4.38 code and environment](https://github.com/kangk1204/DEGORA/releases/tag/v0.4.38)
+with your original inputs. [Read the migration notes](#upgrading-from-v0438)
+before comparing ranks across versions.
 
 ```bash
-git clone --depth 1 --branch v0.4.38 https://github.com/kangk1204/DEGORA.git
+git clone --depth 1 --branch v0.5.0 https://github.com/kangk1204/DEGORA.git
 cd DEGORA
 bash scripts/degora_quickstart.sh
 ```
@@ -62,16 +64,16 @@ The automated release matrix tests native Ubuntu and macOS. WSL2 uses the Ubuntu
 With Git:
 
 ```bash
-git clone --depth 1 --branch v0.4.38 https://github.com/kangk1204/DEGORA.git
+git clone --depth 1 --branch v0.5.0 https://github.com/kangk1204/DEGORA.git
 cd DEGORA
 ```
 
 Without Git, download and unzip the tagged
-[v0.4.38 release ZIP](https://github.com/kangk1204/DEGORA/archive/refs/tags/v0.4.38.zip).
-GitHub names the extracted folder `DEGORA-0.4.38`:
+[v0.5.0 release ZIP](https://github.com/kangk1204/DEGORA/archive/refs/tags/v0.5.0.zip).
+GitHub names the extracted folder `DEGORA-0.5.0`:
 
 ```bash
-cd DEGORA-0.4.38
+cd DEGORA-0.5.0
 ```
 
 Confirm that the interpreter you will use is supported:
@@ -178,8 +180,8 @@ Without a checkout, download just that one file and run it; it clones the
 repository into `./DEGORA` first:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kangk1204/DEGORA/v0.4.38/scripts/degora_quickstart.sh
-bash degora_quickstart.sh --ref v0.4.38
+curl -fsSLO https://raw.githubusercontent.com/kangk1204/DEGORA/v0.5.0/scripts/degora_quickstart.sh
+bash degora_quickstart.sh --ref v0.5.0
 ```
 
 Useful options:
@@ -196,7 +198,7 @@ Useful options:
 ```
 
 Use `--ref` to review a specific branch or release tag in one command, for
-example `bash degora_quickstart.sh --ref v0.4.38`. It fetches the name from
+example `bash degora_quickstart.sh --ref v0.5.0`. It fetches the name from
 `origin`, fast-forwards a local copy that is behind, and stops rather than
 serving stale code when a local branch of the same name has diverged. `git` is
 needed only for cloning, `--ref` and `--update`; an unpacked ZIP folder works
@@ -559,6 +561,42 @@ Create or sign in to an NCBI account and open <https://account.ncbi.nlm.nih.gov/
 
 `NCBI_EMAIL` identifies a responsible contact for NCBI requests. `NCBI_API_KEY` raises the allowed request rate for your account. DEGORA reads these values from your shell environment when it contacts NCBI; the synthetic demo does not need them.
 
+## Upgrading from v0.4.38
+
+1. Keep the old results, settings, input tables and environment together. Start a
+   fresh v0.5.0 environment using the [installation steps](#install).
+2. Check `species` for every included contrast. Use one config per species. Only
+   explicitly human inputs get the bundled HGNC previous-symbol mapping.
+   For a raw-count matrix, check each selected library has a positive finite
+   total. Resolve conflicting top duplicate rows in the source table.
+3. Validate the config and rerun from the original source tables in a new
+   directory. Give the database and harmonized tables fresh paths too, since
+   the workbook may already specify paths for them.
+
+```bash
+degora --version
+degora validate config.xlsx
+degora run config.xlsx --output-dir results-v050 --harmonized-dir harmonized-v050 --db results-v050/degora_scores.db
+degora serve results-v050/degora_scores.db
+```
+
+4. Compare `input_gene_label`, `gene_symbol`, contributing studies and source
+   counts before interpreting rank shifts. The v1.3 score formula is unchanged.
+   Gene identity, eligible observations and source metadata can change. Save
+   `score_version`, `gene_symbol_resolution_version` and `evidence_policy_version`
+   from `degora_score_metadata.json` with the package version.
+5. Regenerate optional sensitivity results with `degora ablate results-v050`.
+   On directory reuse, DEGORA moves the previous default ablation CSV pair
+   and, with `--no-excel`, a verified prior workbook and its sidecars to
+   `previous-run-*/`. Check warnings about unrecognized files. Custom exports
+   remain your responsibility.
+
+The Evidence Atlas exports the filters and order of the displayed ranking.
+Apply edited fields with **Search** or Enter. The LFC column now uses
+`quality_weighted_lfc` when available. Ranking CSVs keep `weighted_lfc` for
+existing readers and add `quality_weighted_lfc`. Older databases with missing
+species are labeled as unverified. Opening a database does not rescore it.
+
 ## Reproduction boundary
 
 The included synthetic demo is numerically and semantically reproducible from this repository across the supported Python environments. Repeating a run over the same inputs **in the same environment** reproduces `degora_gene_scores.csv`, `degora_scores.db`, and `DEGORA_output.xlsx` byte for byte: the workbook's own timestamps and its archive member timestamps are pinned rather than taken from the clock. Across *different* dependency versions the results are numerically identical but not byte-identical: NumPy and SciPy differ in the last one or two digits of some floating-point fields, which changes the text a float is written as. Primary ranks, tiers, directions and values at their documented display precision are unaffected. The auxiliary `rra_rank` treats log-rho values equal at 12 decimal places as ties and then orders them by `gene_symbol`, so values in the same documented log-rho bin have a stable secondary order across supported dependency builds. Compare runs from different environments by value at a sane precision, not by checksum; the `.provenance.json` sidecars checksum the *inputs*, which are stable, and the environment that produced each output is recorded beside it. Larger external datasets are not bundled here and must be obtained from their original providers before they can be analyzed.
@@ -643,7 +681,13 @@ The included synthetic demo is numerically and semantically reproducible from th
 - `direction_confirmed`, `biological_replicates_confirmed`, the sample groups of a matrix contrast and `lfc_scale` are analyst-provided confirmations. DEGORA records them with every run (`reviewer_attestations` in the discovery run summary) and cannot independently verify them; an incorrect confirmation can produce a ranking that appears internally consistent.
 - Public-data fallback uses a documented Welch workflow and does not automatically correct study-level batch or condition confounding.
 - Result-table semantics, contrast direction, group labels, and species must be reviewed before activation.
-- The Search workflow keeps Human and Mouse in separate workspaces and never pools them, and a prepared discovery bundle is refused if its species does not match the run. Human HGNC retirement mapping is species-scoped, but scoring itself still matches on gene symbol and is **not** species-specific: a hand-written config naming sources from two species produces one pooled ranking, in which those sources can satisfy the `min_studies` replication rule between them. The run warns when it sees more than one `species` value, and every evidence row records the species it came from.
+- The search workflow keeps Human and Mouse in separate workspaces. Manual
+  runs and the Python scoring API reject multiple declared species. Blank
+  labels cannot establish species. Check missing annotations before a run.
+- Infinite log2 fold changes, zero effects and rows with `pvalue = 1` cannot
+  supply independent directional support, including in older harmonized
+  tables. A top duplicate tie on p-value, absolute effect and adjusted
+  p-value with opposing signs stops the run for review.
 
 ## Development checks
 

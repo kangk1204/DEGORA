@@ -216,7 +216,7 @@ def test_local_api_serves_health_gene_list_and_detail(tmp_path, monkeypatch) -> 
     assert "atlasContextGeneration" in html
     assert "function renderDiscoveryHeaderMeta" in html
     assert 'else if (state.query) activity = `${state.evaluatedStudies.toLocaleString()} assessed studies`' in html
-    assert "Human results are not shown in the Mouse workspace" in html
+    assert "Results from other species are not shown in this workspace" in html
     assert 'id="discoveryNotice" class="notice-box" role="status"' in html
     assert 'box.className = failed ? "error-box" : "notice-box"' in html
     assert "Sort all assessed studies by" in html
@@ -249,7 +249,7 @@ def test_local_api_serves_health_gene_list_and_detail(tmp_path, monkeypatch) -> 
     assert '`/api/discovery/runs/${state.run.run_id}/export.xlsx`' in html
     assert "function exportGeneRanking()" in html
     assert "function exportCurrentEvidence()" in html
-    assert "const exportQuery = currentQuery();" in html
+    assert "const exportQuery = new URLSearchParams(page.query);" in html
     assert "const params = new URLSearchParams(exportQuery);" in html
     assert "Source units:</strong>" in html
     assert "downloadCsv(`degora_${context.species}_${runLabel}_ranking.csv`" in html
